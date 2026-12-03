@@ -1185,7 +1185,7 @@ func (conn *Conn) startGame() {
 			"structure_sets": make([]map[string]any, 0),
 		},
 	})
-	_ = conn.WritePacket(&packet.VoxelShapes{})
+	_ = conn.WritePacket(defaultVoxelShapes())
 	_ = conn.WritePacket(&packet.StartGame{
 		Difficulty:                   data.Difficulty,
 		EntityUniqueID:               data.EntityUniqueID,
