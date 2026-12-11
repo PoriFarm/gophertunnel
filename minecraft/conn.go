@@ -84,6 +84,15 @@ type Conn struct {
 	ctx        context.Context
 	cancelFunc context.CancelCauseFunc
 
+	// disconnectSent is set once a Disconnect packet was written to the Conn.
+	disconnectSent atomic.Bool
+	// transportDone is closed by the Listener once reading from the transport has ended, which is when
+	// the client closed the connection or the transport was closed. It is nil for client connections.
+	transportDone chan struct{}
+	// closing counts transports whose closing waits for the client to hang up, so that closing the
+	// Listener waits for them. It is nil for client connections.
+	closing *sync.WaitGroup
+
 	conn        net.Conn
 	log         *slog.Logger
 	authEnabled bool
@@ -389,6 +398,9 @@ func (conn *Conn) WritePacket(pk packet.Packet) error {
 	case <-conn.ctx.Done():
 		return conn.closeErr("write packet")
 	default:
+	}
+	if _, ok := pk.(*packet.Disconnect); ok {
+		conn.disconnectSent.Store(true)
 	}
 	conn.sendMu.Lock()
 	defer conn.sendMu.Unlock()
@@ -1658,12 +1670,37 @@ func (conn *Conn) close(cause error) error {
 		if conn.cancelFunc != nil {
 			conn.cancelFunc(cause)
 		}
-		if conn.conn != nil {
-			_ = conn.conn.Close()
+		if conn.conn == nil {
+			return
 		}
+		if conn.transportDone != nil && conn.disconnectSent.Load() {
+			// A client still loading the world can take a while to read the Disconnect packet. If the
+			// transport closed first, the client shows a transport error (NetherNet
+			// ClientDisconnection-122) instead of the message, and its NetherNet stack can stay broken
+			// until the game restarts, so that every later join stalls after its first request. Let the
+			// client hang up first, as it does right after reading the packet, and close the transport
+			// only if it did not within disconnectGracePeriod.
+			conn.closing.Add(1)
+			go func() {
+				defer conn.closing.Done()
+				t := time.NewTimer(disconnectGracePeriod)
+				defer t.Stop()
+				select {
+				case <-conn.transportDone:
+				case <-t.C:
+				}
+				_ = conn.conn.Close()
+			}()
+			return
+		}
+		_ = conn.conn.Close()
 	})
 	return err
 }
+
+// disconnectGracePeriod is how long closing a server-side Conn after writing a Disconnect packet waits for
+// the client to close the connection itself.
+const disconnectGracePeriod = 5 * time.Second
 
 // closeErr returns an adequate connection closed error for the op passed. If the connection was closed
 // through a Disconnect packet, the message is contained.
