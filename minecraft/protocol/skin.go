@@ -68,9 +68,10 @@ type Skin struct {
 	// PieceTintColours is a list of specific tint colours for (some of) the persona pieces found in the list
 	// above.
 	PieceTintColours []PersonaPieceTintColour
-	// Trusted specifies if the skin is 'trusted'. No code should rely on this field, as any proxy or client
-	// can easily change it.
-	Trusted bool
+	// Trusted specifies if the skin is 'trusted'. It is empty when the flag is unset. Servers should always
+	// set it: clients treat an unset skin as untrusted. No code should rely on this field, as any proxy or
+	// client can easily change it.
+	Trusted Optional[bool]
 	// OverrideAppearance specifies if the skin should override the player's skin that is equipped client-side.
 	// When false, the client will reject the skin and continue to use the skin that the player has equipped.
 	OverrideAppearance bool
@@ -105,13 +106,35 @@ func (x *Skin) Marshal(r IO) {
 	r.Bool(&x.PersonaCapeOnClassicSkin)
 	r.Bool(&x.PrimaryUser)
 	r.Bool(&x.OverrideAppearance)
-	trusted := "false"
-	if x.Trusted {
-		trusted = "true"
-	}
-	r.String(&trusted)
-	x.Trusted = strings.EqualFold(trusted, "true")
+	trustedStr := trustedSkinToString(x.Trusted)
+	r.String(&trustedStr)
+	trustedSkinFromString(r, &x.Trusted, trustedStr)
 	r.String(&x.ProfileHash)
+}
+
+func trustedSkinToString(x Optional[bool]) string {
+	t, ok := x.Value()
+	switch {
+	case !ok:
+		return "Unset"
+	case t:
+		return "True"
+	default:
+		return "False"
+	}
+}
+
+func trustedSkinFromString(r IO, x *Optional[bool], s string) {
+	switch {
+	case strings.EqualFold(s, "unset"):
+		*x = Optional[bool]{}
+	case strings.EqualFold(s, "true"):
+		*x = Option(true)
+	case strings.EqualFold(s, "false"):
+		*x = Option(false)
+	default:
+		r.InvalidValue(s, "trusted", "unknown trusted skin flag")
+	}
 }
 
 // validate checks the skin and makes sure every one of its values are correct. It checks the image dimensions
@@ -204,7 +227,6 @@ const (
 	PieceTypeCapes
 	PieceTypeClassicSkin
 	PieceTypeEmote
-	PieceTypeCoCo
 	PieceTypeUnsupported
 )
 
@@ -254,37 +276,50 @@ func (x *PersonaPieceTintColour) Marshal(r IO) {
 	}
 }
 
-// personaPieceTintWireNames holds the persona_* names of login data that are not the wire name of the v2168
-// skin codec with the prefix cut off. Only high_pants keeps its underscore on the wire: a client refuses the
-// whole packet carrying a name it does not know.
-var personaPieceTintWireNames = map[string]string{
-	"persona_hand":           "hands",
-	"persona_facial_hair":    "facialhair",
-	"persona_face_accessory": "faceaccessory",
-	"persona_left_leg":       "leftleg",
-	"persona_right_leg":      "rightleg",
-	"persona_left_arm":       "leftarm",
-	"persona_right_arm":      "rightarm",
-	"persona_classic_skin":   "classicskin",
-}
-
-// personaPieceTintWireType converts the persona_* names used in login data to the shorter names used by the
-// v2168 skin codec.
+// personaPieceTintWireType converts the persona_* names used in login data to the names used by the
+// v2168 skin codec. Most are the login name without "persona_".
 func personaPieceTintWireType(pieceType string) string {
-	if wire, ok := personaPieceTintWireNames[pieceType]; ok {
-		return wire
+	switch pieceType {
+	case "persona_hand":
+		return "hands"
+	case "persona_facial_hair":
+		return "facialhair"
+	case "persona_face_accessory":
+		return "faceaccessory"
+	case "persona_left_leg":
+		return "leftleg"
+	case "persona_right_leg":
+		return "rightleg"
+	case "persona_left_arm":
+		return "leftarm"
+	case "persona_right_arm":
+		return "rightarm"
+	case "persona_classic_skin":
+		return "classicskin"
 	}
 	return strings.TrimPrefix(pieceType, "persona_")
 }
 
 // personaPieceTintLoginType converts v2168 wire names back to the persona_* names used in login data.
 func personaPieceTintLoginType(pieceType string) string {
-	for login, wire := range personaPieceTintWireNames {
-		if wire == pieceType {
-			return login
-		}
-	}
-	if pieceType == "unsupported" {
+	switch pieceType {
+	case "hands":
+		return "persona_hand"
+	case "facialhair":
+		return "persona_facial_hair"
+	case "faceaccessory":
+		return "persona_face_accessory"
+	case "leftleg":
+		return "persona_left_leg"
+	case "rightleg":
+		return "persona_right_leg"
+	case "leftarm":
+		return "persona_left_arm"
+	case "rightarm":
+		return "persona_right_arm"
+	case "classicskin":
+		return "persona_classic_skin"
+	case "unsupported":
 		return pieceType
 	}
 	return "persona_" + pieceType
