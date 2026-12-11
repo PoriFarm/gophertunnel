@@ -156,6 +156,8 @@ type Listener struct {
 
 	incoming chan *Conn
 	close    chan struct{}
+	// closing counts connections waiting for their client to hang up after a Disconnect packet.
+	closing sync.WaitGroup
 
 	key *ecdsa.PrivateKey
 	// verifier is used to verify the OpenID token issued by the authorization service
@@ -393,6 +395,9 @@ func (listener *Listener) Addr() net.Addr {
 
 // Close closes the listener and the underlying net.Listener. Pending calls to Accept will fail immediately.
 func (listener *Listener) Close() error {
+	// Let clients that were sent a Disconnect packet read it and hang up before the transport goes away.
+	// Each such connection closes its transport within disconnectGracePeriod.
+	listener.closing.Wait()
 	return listener.listener.Close()
 }
 
@@ -462,6 +467,8 @@ func (listener *Listener) createConn(netConn net.Conn) {
 	listener.packsMu.RUnlock()
 
 	conn := newConn(netConn, listener.key, listener.cfg.ErrorLog, proto{}, listener.cfg.FlushRate, true)
+	conn.transportDone = make(chan struct{})
+	conn.closing = &listener.closing
 	conn.disableEncryption = conn.disableEncryption || listener.cfg.DisablePacketEncryption
 	conn.acceptedProto = append(slices.Clone(listener.cfg.AcceptedProtocols), proto{})
 	conn.compression = listener.cfg.Compression
@@ -527,6 +534,7 @@ func (listener *Listener) handleConn(conn *Conn) {
 	defer func() {
 		conn.log.Debug("connection ended", "logged_in", conn.loggedIn, "cause", context.Cause(conn.ctx))
 		_ = conn.Close()
+		close(conn.transportDone)
 		listener.group.remove()
 		listener.updatePongData()
 	}()
@@ -535,6 +543,11 @@ func (listener *Listener) handleConn(conn *Conn) {
 		// and push them to the Conn so that they may be processed.
 		receiveErr := false
 		if err := conn.dec.DecodeFunc(func(data []byte) error {
+			if conn.ctx.Err() != nil {
+				// The Conn was closed, but its transport stays open until the client hangs up after a
+				// Disconnect packet. Keep reading so that is noticed, and drop what the client still sends.
+				return nil
+			}
 			loggedInBefore := conn.loggedIn
 			if err := conn.receive(data); err != nil {
 				receiveErr = true
@@ -555,7 +568,7 @@ func (listener *Listener) handleConn(conn *Conn) {
 			return nil
 		}); err != nil {
 			// A login timeout was logged when it fired.
-			if receiveErr || (!errors.Is(err, net.ErrClosed) && !errors.Is(err, errListenerClosed) && !errors.Is(context.Cause(conn.ctx), errLoginTimeout)) {
+			if receiveErr || (conn.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, errListenerClosed)) {
 				conn.log.Error(err.Error())
 			}
 			return
