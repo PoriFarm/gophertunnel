@@ -130,11 +130,24 @@ func FuncIOSlice[T any, S ~*[]T](r IO, x S, f func(IO, *T)) {
 
 const maxSliceLength = 1024
 
+// SliceLimit reads/writes a slice of T with a varuint32 prefix, like Slice, but accepts up to max elements when
+// reading. It is meant for the few slices that legitimately hold more elements than the default limit.
+func SliceLimit[T any, S ~*[]T, A PtrMarshaler[T]](r IO, x S, max uint32) {
+	count := uint32(len(*x))
+	r.Varuint32(&count)
+	sliceOfLenLimit[T, S, A](r, count, x, max)
+}
+
 // SliceOfLen reads/writes the elements of a slice of type T with length l.
 func SliceOfLen[T any, S ~*[]T, A PtrMarshaler[T]](r IO, l uint32, x S) {
+	sliceOfLenLimit[T, S, A](r, l, x, maxSliceLength)
+}
+
+// sliceOfLenLimit reads/writes the elements of a slice of type T with length l, of at most max elements when reading.
+func sliceOfLenLimit[T any, S ~*[]T, A PtrMarshaler[T]](r IO, l uint32, x S, max uint32) {
 	limit, ok := r.(sliceReader)
 	if ok {
-		limit.SliceLength(l, maxSliceLength)
+		limit.SliceLength(l, max)
 		*x = make([]T, l)
 	}
 
