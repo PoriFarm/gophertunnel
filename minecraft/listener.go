@@ -532,6 +532,7 @@ func (listener *Listener) status() ServerStatus {
 // log in, after which it will expose packets received to the user.
 func (listener *Listener) handleConn(conn *Conn) {
 	defer func() {
+		conn.packProgress.finish(conn.resourcePackDelivery, false)
 		conn.log.Debug("connection ended", "logged_in", conn.loggedIn, "cause", context.Cause(conn.ctx))
 		_ = conn.Close()
 		close(conn.transportDone)
