@@ -197,6 +197,7 @@ type Conn struct {
 	resourcePackCache ResourcePackCache
 	// resourcePackDelivery controls how a Listener connection sends resource pack data.
 	resourcePackDelivery ResourcePackDeliveryConfig
+	packProgress         resourcePackProgress
 
 	cacheEnabled bool
 
@@ -1157,12 +1158,14 @@ func (conn *Conn) handleResourcePackClientResponse(pk *packet.ResourcePackClient
 		if err := conn.packQueue.Request(packs); err != nil {
 			return fmt.Errorf("lookup resource packs by UUID: %w", err)
 		}
+		conn.packProgress = resourcePackProgress{started: time.Now(), download: ResourcePackDownload{Identity: conn.identityData, Packs: len(packs)}}
 		// Proceed with the first resource pack download. We run all downloads in sequence rather than in
 		// parallel, as it's less prone to packet loss.
 		if err := conn.nextResourcePackDownload(); err != nil {
 			return err
 		}
 	case packet.PackResponseAllPacksDownloaded:
+		conn.packProgress.finish(conn.resourcePackDelivery, true)
 		pk := &packet.ResourcePackStack{BaseGameVersion: protocol.CurrentVersion, Experiments: []protocol.ExperimentData{{Name: "cameras", Enabled: true}}}
 		for _, pack := range conn.resourcePacks {
 			resourcePack := protocol.StackResourcePack{UUID: pack.UUID().String(), Version: pack.Version()}
@@ -1410,12 +1413,28 @@ func (conn *Conn) handleResourcePackChunkRequest(pk *packet.ResourcePackChunkReq
 		}
 		response.Data = response.Data[:n]
 	}
+	// Keep the delay between two chunks by holding the next one back instead of pausing after each: the time the
+	// client took to ask counts towards it, and what the client says after its last chunk is answered at once.
+	progress := &conn.packProgress
+	if !progress.sent.IsZero() {
+		asked := time.Since(progress.sent)
+		progress.download.Asking += asked
+		if err := waitResourcePackChunkSendDelay(conn.ctx, conn.resourcePackDelivery.ChunkSendDelay-asked); err != nil {
+			return err
+		}
+	}
+	if err := conn.resourcePackDelivery.Limiter.wait(conn.ctx, progress.sent, len(response.Data)); err != nil {
+		return err
+	}
 	if err := conn.WritePacket(response); err != nil {
 		return fmt.Errorf("send ResourcePackChunkData: %w", err)
 	}
 	if err := conn.Flush(); err != nil {
 		return fmt.Errorf("flush ResourcePackChunkData: %w", err)
 	}
+	progress.sent = time.Now()
+	progress.download.Chunks++
+	progress.download.Bytes += uint64(len(response.Data))
 
 	lastChunk := response.DataOffset+uint64(len(response.Data)) >= uint64(current.Len())
 	if lastChunk {
@@ -1425,14 +1444,10 @@ func (conn *Conn) handleResourcePackChunkRequest(pk *packet.ResourcePackChunkReq
 			conn.expect(packet.IDResourcePackClientResponse)
 		}
 	}
-	if err := waitResourcePackChunkSendDelay(conn.ctx, conn.resourcePackDelivery.ChunkSendDelay); err != nil {
-		return err
-	}
-
 	return nil
 }
 
-// waitResourcePackChunkSendDelay waits before processing the next resource pack chunk request.
+// waitResourcePackChunkSendDelay waits before sending a resource pack chunk.
 func waitResourcePackChunkSendDelay(ctx context.Context, delay time.Duration) error {
 	if delay <= 0 {
 		return nil
