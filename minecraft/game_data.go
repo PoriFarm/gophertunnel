@@ -95,6 +95,9 @@ type GameData struct {
 	// CustomBlocks is a list of custom blocks added to the game by the server. These blocks all have a name
 	// and block properties.
 	CustomBlocks []protocol.BlockEntry
+	// PreparedBlocks and PreparedItems are CustomBlocks and Items written once with protocol.Prepare, for a
+	// server that sends every player the same lists. They may be left empty.
+	PreparedBlocks, PreparedItems protocol.Prepared
 	// Items is a list of all items existing in the game, including custom items registered by the server.
 	Items []protocol.ItemEntry
 	// PlayerMovementSettings specify the different server authoritative movement settings that it has
