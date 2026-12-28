@@ -1238,6 +1238,7 @@ func (conn *Conn) startGame() {
 		Time:                         data.Time,
 		DayCycleLockTime:             data.DayCycleLockTime,
 		Blocks:                       data.CustomBlocks,
+		PreparedBlocks:               data.PreparedBlocks,
 		AchievementsDisabled:         true,
 		Generator:                    1,
 		EducationFeaturesEnabled:     true,
@@ -1268,7 +1269,7 @@ func (conn *Conn) startGame() {
 			}),
 		}),
 	})
-	_ = conn.WritePacket(&packet.ItemRegistry{Items: data.Items})
+	_ = conn.WritePacket(&packet.ItemRegistry{Items: data.Items, PreparedItems: data.PreparedItems})
 	_ = conn.Flush()
 }
 
