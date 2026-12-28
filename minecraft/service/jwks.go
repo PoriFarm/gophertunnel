@@ -37,6 +37,17 @@ type refreshingKeySet struct {
 	lastFetch  time.Time
 }
 
+const (
+	// keyFetchTimeout bounds one request for the keys. Without it a connection that hangs would hold up every
+	// login after it, since they all wait for the same request.
+	keyFetchTimeout = 5 * time.Second
+	// keyFetchTries is how often a login has the keys requested before it fails.
+	keyFetchTries = 3
+)
+
+// keyFetchWait is how long is waited after the first request that failed. It doubles up to keyFetchWaitMax.
+var keyFetchWait, keyFetchWaitMax = 250 * time.Millisecond, time.Minute
+
 // refreshingKeySetInflight represents a single in-progress JWKS refresh shared by waiters.
 type refreshingKeySetInflight struct {
 	doneCh chan struct{}
@@ -123,7 +134,7 @@ func (r *refreshingKeySet) keysFromRemote(ctx context.Context) ([]jose.JSONWebKe
 
 		// This goroutine has exclusive ownership over the current inflight request.
 		go func() {
-			keys, err := r.updateKeys()
+			keys, err := r.updateKeysTrying(keyFetchTries)
 
 			inflight.keys = keys
 			inflight.err = err
@@ -150,9 +161,38 @@ func (r *refreshingKeySet) keysFromRemote(ctx context.Context) ([]jose.JSONWebKe
 	}
 }
 
+// prefetch fetches the keys before the first login needs them, trying until it succeeds. Otherwise the first
+// player to join would wait for the request, and be turned away if it failed.
+func (r *refreshingKeySet) prefetch() {
+	for wait := keyFetchWait; ; wait = min(2*wait, keyFetchWaitMax) {
+		if keys, _ := r.keysFromCache(); len(keys) > 0 {
+			return
+		}
+		if _, err := r.keysFromRemote(r.ctx); err == nil {
+			return
+		}
+		time.Sleep(wait)
+	}
+}
+
+// updateKeysTrying calls updateKeys until it succeeds, at most tries times.
+func (r *refreshingKeySet) updateKeysTrying(tries int) (keys []jose.JSONWebKey, err error) {
+	for try := range tries {
+		if try > 0 {
+			time.Sleep(keyFetchWait << (try - 1))
+		}
+		if keys, err = r.updateKeys(); err == nil {
+			return keys, nil
+		}
+	}
+	return nil, err
+}
+
 // updateKeys performs the HTTP request to fetch and decode the JWKS.
 func (r *refreshingKeySet) updateKeys() ([]jose.JSONWebKey, error) {
-	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, r.jwksURL, nil)
+	ctx, cancel := context.WithTimeout(r.ctx, keyFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.jwksURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("make request: %w", err)
 	}
@@ -172,6 +212,9 @@ func (r *refreshingKeySet) updateKeys() ([]jose.JSONWebKey, error) {
 	keyset, err := decodeKeySet(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("decode key set: %w", err)
+	}
+	if len(keyset.Keys) == 0 {
+		return nil, errors.New("key set is empty")
 	}
 	return keyset.Keys, nil
 }
