@@ -867,6 +867,7 @@ func (conn *Conn) handleLogin(pk *packet.Login) error {
 	)
 	conn.identityData, conn.clientData, authResult, err = login.Parse(pk.ConnectionRequest, conn.verifier)
 	if err != nil {
+		_ = conn.WritePacket(&packet.Disconnect{Reason: packet.DisconnectReasonNotAuthenticated})
 		return fmt.Errorf("parse login request: %w", err)
 	}
 
@@ -889,7 +890,7 @@ func (conn *Conn) handleLogin(pk *packet.Login) error {
 	if conn.allow != nil {
 		if reason, ok := conn.allow(conn.RemoteAddr(), conn.identityData, conn.clientData); !ok {
 			_ = conn.WritePacket(&packet.Disconnect{Reason: packet.DisconnectReasonKicked, Message: reason})
-			return conn.Close()
+			return conn.close(fmt.Errorf("refused: %s", reason))
 		}
 	}
 	if conn.disableEncryption {
