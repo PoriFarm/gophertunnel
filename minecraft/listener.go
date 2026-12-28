@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -538,6 +539,12 @@ func (listener *Listener) handleConn(conn *Conn) {
 		close(conn.transportDone)
 		listener.group.remove()
 		listener.updatePongData()
+	}()
+	defer func() {
+		// Whatever a client sends may only end its own connection.
+		if r := recover(); r != nil {
+			conn.log.Error("handling connection panicked", "panic", r, "stack", string(debug.Stack()))
+		}
 	}()
 	for {
 		// We finally arrived at the packet decoding loop. We constantly decode packets that arrive
