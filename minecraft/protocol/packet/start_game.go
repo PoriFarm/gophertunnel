@@ -238,6 +238,9 @@ type StartGame struct {
 	EnchantmentSeed int32
 	// Blocks is a list of all custom blocks registered on the server.
 	Blocks []protocol.BlockEntry
+	// PreparedBlocks is Blocks as written before, if the same list goes to many players. It is not set on a
+	// packet that was read.
+	PreparedBlocks protocol.Prepared
 	// MultiPlayerCorrelationID is a unique ID specifying the multi-player session of the player. A random
 	// UUID should be filled out for this field.
 	MultiPlayerCorrelationID string
@@ -354,7 +357,7 @@ func (pk *StartGame) Marshal(io protocol.IO) {
 	protocol.PlayerMoveSettings(io, &pk.PlayerMovementSettings)
 	io.Int64(&pk.Time)
 	io.Varint32(&pk.EnchantmentSeed)
-	protocol.Slice(io, &pk.Blocks)
+	protocol.SliceOrPrepared(io, &pk.Blocks, pk.PreparedBlocks)
 	io.String(&pk.MultiPlayerCorrelationID)
 	io.Bool(&pk.ServerAuthoritativeInventory)
 	io.String(&pk.GameVersion)
