@@ -12,6 +12,9 @@ type ItemRegistry struct {
 	// of the items that are in the game will crash mobile clients. Any custom components are also attached to
 	// the items in this list.
 	Items []protocol.ItemEntry
+	// PreparedItems is Items as written before, if the same list goes to many players. It is not set on a
+	// packet that was read.
+	PreparedItems protocol.Prepared
 }
 
 // ID ...
@@ -20,5 +23,5 @@ func (*ItemRegistry) ID() uint32 {
 }
 
 func (pk *ItemRegistry) Marshal(io protocol.IO) {
-	protocol.Slice(io, &pk.Items)
+	protocol.SliceOrPrepared(io, &pk.Items, pk.PreparedItems)
 }
