@@ -37,6 +37,10 @@ type ListenConfig struct {
 	// clients are written to. By default, errors are not logged.
 	ErrorLog *slog.Logger
 
+	// JoinFailed, if set, is called when a connection ends before its login sequence is complete, which nobody
+	// else hears of: the connection never comes out of Accept. The name is empty if no login was verified.
+	JoinFailed func(addr net.Addr, name string, cause error)
+
 	// HTTPClient is the HTTP client used for outbound HTTP requests needed by the listener,
 	// such as fetching OpenID configuration/JWKs when authentication is enabled.
 	// If nil, [http.DefaultClient] is used.
@@ -532,7 +536,14 @@ func (listener *Listener) status() ServerStatus {
 // handleConn handles an incoming connection of the Listener. It will first attempt to get the connection to
 // log in, after which it will expose packets received to the user.
 func (listener *Listener) handleConn(conn *Conn) {
+	var ended error
 	defer func() {
+		if f := listener.cfg.JoinFailed; f != nil && !conn.loggedIn {
+			if cause := context.Cause(conn.ctx); cause != nil {
+				ended = cause // why it was closed, rather than that it was
+			}
+			f(conn.RemoteAddr(), conn.identityData.DisplayName, ended)
+		}
 		conn.packProgress.finish(conn.resourcePackDelivery, false)
 		conn.log.Debug("connection ended", "logged_in", conn.loggedIn, "cause", context.Cause(conn.ctx))
 		_ = conn.Close()
@@ -575,9 +586,16 @@ func (listener *Listener) handleConn(conn *Conn) {
 			}
 			return nil
 		}); err != nil {
+			ended = err
 			// A login timeout was logged when it fired.
 			if receiveErr || (conn.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, errListenerClosed)) {
 				conn.log.Error(err.Error())
+			}
+			if receiveErr && conn.ctx.Err() == nil && conn.disconnectSent.Load() {
+				// The client was told why it is turned away. Returning would close the transport before it has
+				// read that, see close.
+				_ = conn.close(err)
+				continue
 			}
 			return
 		}
