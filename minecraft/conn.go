@@ -1750,6 +1750,11 @@ func (conn *Conn) close(cause error) error {
 				select {
 				case <-conn.transportDone:
 				case <-t.C:
+					// It had its time: closing would wait again for what it has not acknowledged.
+					if c, ok := conn.conn.(interface{ Abort() error }); ok {
+						_ = c.Abort()
+						return
+					}
 				}
 				_ = conn.conn.Close()
 			}()
