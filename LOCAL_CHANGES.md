@@ -6,4 +6,4 @@
 
 버전 업데이트 시 이 변경과 `internal/game/packcdn_protocol_test.go`를 함께 확인한다.
 
-`minecraft.ListenConfig.JoinFailed`를 추가하여 Accept에 나오지 못하고 끝난 접속을 누구였고 왜였는지와 함께 알린다. 로그인이 거절될 때는 Disconnect를 먼저 보내고 게임이 끊을 때까지 기다린다. 로그인 확인용 서명 키(`minecraft/service/jwks.go`)는 서버를 켤 때 미리 받고, 실패하면 다시 받는다. 버전 업데이트 시 `minecraft/join_failed_test.go`와 `minecraft/service/jwks_test.go`를 함께 확인한다.
+`minecraft.ListenConfig.JoinFailed`를 추가하여 Accept에 나오지 못하고 끝난 접속을 누구였고 왜였는지와 함께 알린다. 로그인이 거절될 때는 Disconnect를 먼저 보내고 게임이 끊을 때까지 기다린다. 로그인 확인용 서명 키(`minecraft/service/jwks.go`)는 서버를 켤 때 미리 받고, 실패하면 다시 받는다. 모르는 키로 서명된 로그인이 오면 많아야 1분에 한 번 다시 받는다(원본 30분). 확인 도구를 얻지 못하면 서버를 켤 때 네 번까지 다시 묻는다. 리스너를 닫을 때 거절된 접속을 6초보다 오래 기다리지 않는다. 버전 업데이트 시 `minecraft/join_failed_test.go`, `minecraft/listener_end_test.go`, `minecraft/service/jwks_test.go`를 함께 확인한다.
