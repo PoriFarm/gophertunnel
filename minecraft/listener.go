@@ -336,11 +336,31 @@ func authEnv(ctx context.Context) (*service.AuthorizationEnvironment, error) {
 // oidcVerifier returns the OpenID token verifier that could be used for
 // authenticating new multiplayer tokens issued by the authorization service
 // of Minecraft.
-func oidcVerifier(ctx context.Context) (*oidc.IDTokenVerifier, error) {
+//
+// A Listener cannot do without it, and a server that was started while the service did not answer would run
+// without anyone being able to join, so it is asked for again a few times.
+func oidcVerifier(ctx context.Context) (v *oidc.IDTokenVerifier, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	for try := range verifierTries {
+		if try > 0 {
+			time.Sleep(verifierWait << (try - 1))
+		}
+		if v, err = obtainVerifier(ctx); err == nil {
+			return v, nil
+		}
+	}
+	return nil, err
+}
 
+const verifierTries = 4
+
+// verifierWait is how long is waited after the first try of oidcVerifier that failed. It doubles.
+var verifierWait = time.Second
+
+// obtainVerifier is one try of oidcVerifier.
+var obtainVerifier = func(ctx context.Context) (*oidc.IDTokenVerifier, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -402,8 +422,20 @@ func (listener *Listener) Addr() net.Addr {
 // Close closes the listener and the underlying net.Listener. Pending calls to Accept will fail immediately.
 func (listener *Listener) Close() error {
 	// Let clients that were sent a Disconnect packet read it and hang up before the transport goes away.
-	// Each such connection closes its transport within disconnectGracePeriod.
-	listener.closing.Wait()
+	// Each such connection closes its transport within disconnectGracePeriod. Do not wait longer: clients that
+	// keep coming to be turned away would hold up closing for as long as they do.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = recover() }() // Wait panics if a client is turned away just as the last one hangs up
+		listener.closing.Wait()
+	}()
+	t := time.NewTimer(disconnectGracePeriod + time.Second)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
 	return listener.listener.Close()
 }
 
