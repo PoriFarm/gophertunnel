@@ -60,7 +60,7 @@ type AuthorizationEnvironment struct {
 	HTTPClient *http.Client `json:"-"`
 
 	// KeyRefreshInterval controls how often public keys used for verifying multiplayer tokens may
-	// be refreshed. If zero, a default of 30 minutes is used.
+	// be refreshed. If zero, a default of one minute is used.
 	KeyRefreshInterval time.Duration `json:"-"`
 
 	// verifier verifies OpenID Multiplayer Token issued by the authorization service.
@@ -230,7 +230,9 @@ func (e *AuthorizationEnvironment) VerifierContext(ctx context.Context) (*oidc.I
 
 	refreshInterval := e.KeyRefreshInterval
 	if refreshInterval <= 0 {
-		refreshInterval = 30 * time.Minute
+		// Only a token signed with a key that is not known has the keys fetched again, one request for all who
+		// wait. A longer interval would turn everyone away for as long if the keys changed shortly after a fetch.
+		refreshInterval = time.Minute
 	}
 	keySet := newRefreshingKeySet(ctx, e, config.JWKSURL, refreshInterval, config.Algorithms)
 	go keySet.prefetch()
