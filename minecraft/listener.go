@@ -578,7 +578,10 @@ func (listener *Listener) handleConn(conn *Conn) {
 		}
 		conn.packProgress.finish(conn.resourcePackDelivery, false)
 		conn.log.Debug("connection ended", "logged_in", conn.loggedIn, "cause", context.Cause(conn.ctx))
-		_ = conn.Close()
+		if ended == nil {
+			ended = net.ErrClosed
+		}
+		_ = conn.close(ended) // so that whoever reads from conn learns why
 		close(conn.transportDone)
 		listener.group.remove()
 		listener.updatePongData()
